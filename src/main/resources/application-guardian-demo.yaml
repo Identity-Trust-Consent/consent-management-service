@@ -1,0 +1,4 @@
+# Explicitly opt in for local demonstrations only. Never activate this profile in production.
+consent:
+  guardian:
+    demo-enabled: true

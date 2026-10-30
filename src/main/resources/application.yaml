@@ -1,0 +1,43 @@
+spring:
+  application:
+    name: consent-management-service
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+      accept-float-as-int: false
+  datasource:
+    url: ${CONSENT_DB_URL:${DB_URL:jdbc:postgresql://${DB_HOST:10.212.13.208}:${DB_PORT:5432}/${CONSENT_DB_NAME:privy_opencms}?currentSchema=public}}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:Welcome@123}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      connection-init-sql: SET TIME ZONE 'UTC'
+      connection-timeout: 5000
+      validation-timeout: 3000
+      initialization-fail-timeout: 0
+  sql:
+    init:
+      mode: ${CONSENT_SQL_INIT_MODE:never}
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8085/realms/identity-os}
+          jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:${KEYCLOAK_ISSUER_URI:http://localhost:8085/realms/identity-os}/protocol/openid-connect/certs}
+server:
+  port: ${CONSENT_SERVICE_PORT:8088}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+consent:
+  guardian:
+    demo-enabled: ${CONSENT_GUARDIAN_DEMO_ENABLED:false}
+  audit:
+    url: ${AUDIT_SERVICE_URL:http://localhost:8086}
+    enabled: ${CONSENT_AUDIT_ENABLED:true}
+    interval-ms: ${CONSENT_AUDIT_INTERVAL_MS:3000}
+  security:
+    audience: ${CONSENT_JWT_AUDIENCE:}
+    admin-roles: ${CONSENT_ADMIN_ROLES:privy_cgp_admin,PLATFORM_ADMIN,ORGANISATION_ADMIN,APPLICATION_SUPER_ADMIN}

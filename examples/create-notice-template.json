@@ -1,0 +1,39 @@
+{
+  "name": "Account Registration Notice",
+  "code": "ACCOUNT_REGISTRATION",
+  "businessUnitId": 1,
+  "grantDescription": "We process your email address to register and manage your account.",
+  "revokeDescription": "You can withdraw consent for optional processing purposes.",
+  "reconsentDescription": "Please review changes to the processing of your personal data.",
+  "status": "published",
+  "template": "default",
+  "defaultLanguage": "en",
+  "supportedLanguages": ["en", "hi"],
+  "translations": {
+    "en": {"name": "Account Registration Notice"},
+    "hi": {"name": "खाता पंजीकरण सूचना"}
+  },
+  "legalDocuments": {
+    "Privacy Policy": "https://example.org/privacy",
+    "Terms of Service": "https://example.org/terms"
+  },
+  "creationType": "manual",
+  "consentPurposes": [
+    {
+      "consentPurposeId": 1,
+      "durationType": "custom_duration",
+      "consentDuration": 30,
+      "durationUnit": "days",
+      "processingRules": [
+        {
+          "processingPurposeId": 1,
+          "isMandatory": true,
+          "isReconsentable": false,
+          "isRevocable": true,
+          "retentionDurationValue": 1,
+          "retentionDurationUnit": "years"
+        }
+      ]
+    }
+  ]
+}

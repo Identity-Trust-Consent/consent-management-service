@@ -165,7 +165,7 @@ class RegistrationNoticeApiTests {
   @Test void phoneOrAadhaarRequiresCorrectDemoOtpAndOnlyMaskedIdentifierIsStored() throws Exception {
     var notice=issueBirth(birthYearsAgo(10));var data=guardian(birthYearsAgo(40));
     data.put("otp","111111");validateParent(notice,data).andExpect(status().isUnprocessableEntity());
-    data.remove("otp");validateParent(notice,data).andExpect(status().isBadRequest());
+    data.remove("otp");validateParent(notice,data).andExpect(status().isUnprocessableEntity());
     assertEquals(0,jdbc.queryForObject("select count(*) from notice_metadata where notice_id=(select id from notices where public_id=?) and key='guardian_consent_evidence'",Integer.class,notice.get("id")));
     data.put("otp","123456");data.put("verificationMethod","aadhaar");data.remove("mobile");data.put("aadhaar","123456789012");
     validateParent(notice,data).andExpect(status().isOk());
@@ -174,5 +174,26 @@ class RegistrationNoticeApiTests {
     assertEquals("********9012",evidence.get("maskedIdentifier").asText());assertTrue(evidence.get("demoOtpVerified").asBoolean());
     assertFalse(stored.contains("123456789012"));assertFalse(stored.contains("123456"));assertFalse(evidence.get("identityVerified").asBoolean());
     data.put("aadhaar","123");validateParent(notice,data).andExpect(status().isUnprocessableEntity());
+  }
+  @Test void providerDemosRequireDemoCheckAndNeverClaimRealIdentityVerification() throws Exception {
+    for(String method:List.of("digilocker","existing_verified_account","authorised_identity_token")) {
+      var notice=issueBirth(birthYearsAgo(10));var data=guardian(birthYearsAgo(40));
+      data.put("verificationMethod",method);data.remove("mobile");data.remove("otp");
+      validateParent(notice,data).andExpect(status().isUnprocessableEntity());
+      data.put("demoCode","111111");validateParent(notice,data).andExpect(status().isUnprocessableEntity());
+      data.put("demoCode","123456");
+      var response=validateParent(notice,data).andExpect(status().isOk()).andExpect(jsonPath("$.identityVerified").value(false)).andReturn();
+      String stored=jdbc.queryForObject("select value from notice_metadata where notice_id=(select id from notices where public_id=?) and key='guardian_consent_evidence'",String.class,notice.get("id"));
+      var evidence=json.readTree(stored);assertEquals(method,evidence.get("verificationMethod").asText());
+      assertTrue(evidence.get("demoVerificationPassed").asBoolean());assertFalse(evidence.get("demoOtpVerified").asBoolean());
+      assertFalse(evidence.get("identityVerified").asBoolean());assertEquals("DEMO_ONLY",evidence.get("mode").asText());
+      assertTrue(evidence.get("demoProviderReference").asText().startsWith("DEMO-"+method+"-"));
+      assertFalse(stored.contains("123456"));assertFalse(stored.contains("9876543210"));
+      String reference=json.readTree(response.getResponse().getContentAsString()).get("reference").asText();
+      mvc.perform(post(ROOT+"/"+notice.get("id")+"/decision").header("X-Notice-Token",notice.get("token")).contentType("application/json").content(json.writeValueAsString(Map.of("decision","accepted","selectedRuleIds",List.of(requiredRule),"guardianReference",reference))))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.consentStatus").value("accepted"));
+    }
+    var notice=issueBirth(birthYearsAgo(10));var data=guardian(birthYearsAgo(40));data.put("verificationMethod","unknown_provider");
+    validateParent(notice,data).andExpect(status().isBadRequest());
   }
 }

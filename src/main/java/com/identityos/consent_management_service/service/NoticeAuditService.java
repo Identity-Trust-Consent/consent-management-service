@@ -76,6 +76,7 @@ public class NoticeAuditService {
       if(!guardian.isEmpty() && guardian.get(0).get("evidence") instanceof Map<?,?> evidence) {
         metadata.put("guardianVerificationMode",evidence.get("mode"));metadata.put("guardianReference",evidence.get("reference"));metadata.put("guardianIdentityVerified",false);
         metadata.put("guardianVerificationMethod",evidence.get("verificationMethod"));metadata.put("guardianDemoOtpVerified",evidence.get("demoOtpVerified"));
+        metadata.put("guardianDemoVerificationPassed",evidence.get("demoVerificationPassed"));
         if(action.equals("CONSENT_GRANTED") || action.equals("GUARDIAN_DEMO_VALIDATED")) {event.put("actorUserId",evidence.get("email"));event.put("actorRole","PARENT_GUARDIAN_DEMO");}
       }
     }

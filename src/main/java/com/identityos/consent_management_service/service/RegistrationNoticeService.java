@@ -123,23 +123,31 @@ public class RegistrationNoticeService {
       return item;
     }).toList());return result;
   }
-  public Map<String,Object> validateGuardian(String id,String token,String name,String email,String mobile,String birth,String relationship,boolean declaration,String method,String aadhaar,String otp) {
+  public Map<String,Object> validateGuardian(String id,String token,String name,String email,String mobile,String birth,String relationship,boolean declaration,String method,String aadhaar,String otp,String demoCode) {
     var notice=authorize(id,token,true);
     if(!Boolean.TRUE.equals(notice.get("forMinor")) || !"pending".equals(notice.get("status"))) throw bad("Guardian validation is only available for a pending child notice.");
     if(!guardianDemoEnabled) throw bad("Demo guardian validation is disabled. Real parent verification must be configured before continuing.");
     if(name==null || name.trim().length()<2 || name.length()>255 || email==null || email.length()>255 || !email.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
         || !Set.of("parent","lawful_guardian").contains(relationship==null?"":relationship) || !declaration)
       throw bad("Provide the guardian name, valid email, relationship and declaration.");
-    String identifier;
-    if("phone".equals(method) && mobile!=null && mobile.matches("[0-9]{10}")) identifier=mobile;
-    else if("aadhaar".equals(method) && aadhaar!=null && aadhaar.matches("[0-9]{12}")) identifier=aadhaar;
-    else throw bad("Choose phone verification with 10 digits or Aadhaar verification with 12 digits.");
-    if(!"123456".equals(otp)) throw bad("Invalid demo OTP. Enter 123456.");
+    String identifier=null;
+    boolean otpMethod="phone".equals(method) || "aadhaar".equals(method);
+    if(otpMethod) {
+      if("phone".equals(method) && mobile!=null && mobile.matches("[0-9]{10}")) identifier=mobile;
+      else if("aadhaar".equals(method) && aadhaar!=null && aadhaar.matches("[0-9]{12}")) identifier=aadhaar;
+      else throw bad("Choose phone verification with 10 digits or Aadhaar verification with 12 digits.");
+      if(!"123456".equals(otp)) throw bad("Invalid demo OTP. Enter 123456.");
+    } else {
+      if(!Set.of("digilocker","existing_verified_account","authorised_identity_token").contains(method==null?"":method)) throw bad("Choose a supported guardian verification method.");
+      if(!"123456".equals(demoCode)) throw bad("Run the selected demo verification before continuing. No real provider is connected.");
+    }
     if(isMinor(birthDate(birth))) throw bad("The parent or lawful guardian must be at least 18 years old.");
     if(email.trim().equalsIgnoreCase(notice.get("dataPrincipalId").toString())) throw bad("Use the guardian's own email, different from the child's identifier.");
     var evidence=new LinkedHashMap<String,Object>();
     evidence.put("name",name.trim());evidence.put("email",email.trim());evidence.put("relationship",relationship);
-    evidence.put("verificationMethod",method);evidence.put("maskedIdentifier","*".repeat(identifier.length()-4)+identifier.substring(identifier.length()-4));evidence.put("demoOtpVerified",true);
+    evidence.put("verificationMethod",method);evidence.put("demoOtpVerified",otpMethod);evidence.put("demoVerificationPassed",true);
+    if(identifier!=null) evidence.put("maskedIdentifier","*".repeat(identifier.length()-4)+identifier.substring(identifier.length()-4));
+    else evidence.put("demoProviderReference","DEMO-"+method+"-"+UUID.randomUUID());
     evidence.put("reference",UUID.randomUUID().toString());evidence.put("mode","DEMO_ONLY");evidence.put("identityVerified",false);
     evidence.put("adultDeclared",true);evidence.put("authorityDeclared",true);evidence.put("recordedAt",Instant.now().toString());
     repo.jdbc().update("delete from notice_metadata where notice_id=? and key='guardian_consent_evidence'",notice.get("id"));

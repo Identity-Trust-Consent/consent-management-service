@@ -68,7 +68,7 @@ public class NoticeAuditService {
     event.put("applicationId",notice.get("clientId"));event.put("status","SUCCESS");
     if(notice.get("integrationOrganization")!=null) event.put("organizationId",notice.get("integrationOrganization"));
     event.put("decision",action.equals("CONSENT_GRANTED")?"accepted":action.equals("CONSENT_DECLINED")?"rejected":"pending");
-    event.put("httpMethod","POST");event.put("endpoint","/api/v1/consent/registration-notices"+(action.equals("CONSENT_NOTICE_CREATED")?"":"/"+noticeId+(action.equals("GUARDIAN_DEMO_VALIDATED")?"/guardian-verification":"/decision")));
+    event.put("httpMethod","POST");event.put("endpoint","/api/v1/consent/registration-notices"+(action.equals("CONSENT_NOTICE_CREATED")?"":"/"+noticeId+(action.equals("GUARDIAN_DEMO_VALIDATED")?"/guardian-verification":action.equals("GUARDIAN_MAILBOX_VERIFIED")?"/mailbox-verification":"/decision")));
     event.put("isoTime",Instant.now().toString());event.put("metadata",metadata);
     metadata.put("forMinor",notice.get("forMinor"));
     if(Boolean.TRUE.equals(notice.get("forMinor"))) {
@@ -77,7 +77,7 @@ public class NoticeAuditService {
         metadata.put("guardianVerificationMode",evidence.get("mode"));metadata.put("guardianReference",evidence.get("reference"));metadata.put("guardianIdentityVerified",false);
         metadata.put("guardianVerificationMethod",evidence.get("verificationMethod"));metadata.put("guardianDemoOtpVerified",evidence.get("demoOtpVerified"));
         metadata.put("guardianDemoVerificationPassed",evidence.get("demoVerificationPassed"));
-        if(action.equals("CONSENT_GRANTED") || action.equals("GUARDIAN_DEMO_VALIDATED")) {event.put("actorUserId",evidence.get("email"));event.put("actorRole","PARENT_GUARDIAN_DEMO");}
+        if(action.equals("CONSENT_GRANTED") || action.equals("GUARDIAN_DEMO_VALIDATED") || action.equals("GUARDIAN_MAILBOX_VERIFIED")) {event.put("actorUserId",evidence.get("email"));event.put("actorRole","MAILBOX_OTP".equals(evidence.get("mode"))?"PARENT_GUARDIAN":"PARENT_GUARDIAN_DEMO");}
       }
     }
     if(admin!=null) {

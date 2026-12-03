@@ -24,7 +24,7 @@ public class SecurityConfig {
         .authorizeHttpRequests(auth -> auth
             .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
             .requestMatchers("/api/v1/consent/integration/**").hasAuthority("SCOPE_identityos:consent")
-            .requestMatchers(HttpMethod.POST, "/api/v1/consent/registration-notices", "/api/v1/consent/registration-notices/*/decision", "/api/v1/consent/registration-notices/*/guardian-verification").permitAll()
+            .requestMatchers(HttpMethod.POST, "/api/v1/consent/registration-notices", "/api/v1/consent/registration-notices/guardian-history", "/api/v1/consent/registration-notices/self-history", "/api/v1/consent/registration-notices/*/decision", "/api/v1/consent/registration-notices/*/guardian-verification", "/api/v1/consent/registration-notices/*/mailbox-verification").permitAll()
             .requestMatchers(HttpMethod.GET, "/api/v1/consent/registration-notices/*").permitAll()
             .requestMatchers(HttpMethod.GET, "/api/v1/consent/admin-consents")
                 .hasAnyRole("privy_cgp_admin", "privy_cgp_user", "privy_auditor", "privy_data_protection_officer")

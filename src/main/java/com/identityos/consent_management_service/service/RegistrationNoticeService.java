@@ -53,6 +53,51 @@ public class RegistrationNoticeService {
   @Transactional(readOnly=true)
   public Map<String,Object> view(String id,String token) { return present(authorize(id,token,false)); }
 
+  @Transactional(readOnly=true)
+  public List<Map<String,Object>> guardianHistory(String clientId,String principal,String guardianEmail) {
+    var notices=repo.rows("""
+      select distinct n.* from notices n
+      join consents c on c.request_id=n.public_id and c.data_principal_id=n.data_principal_id
+      join consent_audit_trail a on a.consent_id=c.public_id and a.action='GRANTED'
+      where n.for_minor=true and n.consent_status='accepted' and n.notice_config->>'clientId'=?
+        and n.data_principal_id=? and lower(a.actor)=lower(?)
+      order by n.id desc
+      """,clientId,principal,guardianEmail);
+    return history(notices);
+  }
+
+  @Transactional(readOnly=true)
+  public List<Map<String,Object>> selfHistory(String clientId,String principal) {
+    var notices=repo.rows("""
+      select distinct n.* from notices n
+      join consents c on c.request_id=n.public_id and c.data_principal_id=n.data_principal_id
+      join consent_audit_trail a on a.consent_id=c.public_id and a.action='GRANTED'
+      where n.for_minor=false and n.consent_status='accepted' and n.notice_config->>'clientId'=?
+        and n.data_principal_id=? and a.actor=n.data_principal_id
+      order by n.id desc
+      """,clientId,principal);
+    return history(notices);
+  }
+
+  private List<Map<String,Object>> history(List<Map<String,Object>> notices) {
+    var result=new ArrayList<Map<String,Object>>();
+    for(var notice:notices) {
+      var item=present(notice);
+      item.put("givenAt",notice.get("markCompletedTimestamp"));
+      var selected=repo.rows("select business_process_rule_id,status from consents where request_id=?",notice.get("publicId"));
+      var states=new HashMap<String,Object>();
+      selected.forEach(row -> states.put(Objects.toString(row.get("businessProcessRuleId"),""),row.get("status")));
+      item.put("activities",rules(notice.get("businessProcessId")).stream().filter(rule -> states.containsKey(Objects.toString(rule.get("publicId"),""))).map(rule -> {
+        var activity=new LinkedHashMap<String,Object>();
+        for(String key:List.of("name","description","purposeName","mandatory","userAttributeNames","consentDuration")) activity.put(key,rule.get(key));
+        activity.put("status",states.get(Objects.toString(rule.get("publicId"),"")));
+        return activity;
+      }).toList());
+      result.add(item);
+    }
+    return result;
+  }
+
   public Map<String,Object> decide(String id,String token,String decision,List<Integer> selected) {
     return decide(id,token,decision,selected,null);
   }
@@ -75,7 +120,7 @@ public class RegistrationNoticeService {
     if("accepted".equals(decision) && ids.isEmpty()) throw bad("Select at least one processing activity before accepting.");
     var guardian=guardianEvidence(notice);
     if("accepted".equals(decision) && Boolean.TRUE.equals(notice.get("forMinor"))) {
-      if(!guardianDemoEnabled) throw bad("Parental verification is unavailable. Do not continue registration for a child.");
+      if(!guardianDemoEnabled && !"MAILBOX_OTP".equals(guardian.get("mode"))) throw bad("Parental verification is unavailable. Do not continue registration for a child.");
       if(guardian.isEmpty() || !Objects.equals(guardian.get("reference"),guardianReference)) throw bad("Complete the parent or lawful guardian demo validation before accepting.");
     }
     String actor="accepted".equals(decision) && Boolean.TRUE.equals(notice.get("forMinor"))?guardian.get("email").toString():notice.get("dataPrincipalId").toString();
@@ -154,6 +199,22 @@ public class RegistrationNoticeService {
     repo.jdbc().update("insert into notice_metadata(notice_id,key,value,updated_at) values (?,'guardian_consent_evidence',?,current_timestamp)",notice.get("id"),repo.json(evidence));
     audit.enqueue(id,"GUARDIAN_DEMO_VALIDATED",List.of());
     return Map.of("reference",evidence.get("reference"),"mode","DEMO_ONLY","identityVerified",false);
+  }
+  public Map<String,Object> validateMailboxGuardian(String id, String token, String name, String email,
+      String birth, String relationship) {
+    var notice=authorize(id,token,true);
+    if (!Boolean.TRUE.equals(notice.get("forMinor")) || !"pending".equals(notice.get("status"))) throw bad("A pending child notice is required.");
+    if (name==null || name.isBlank() || email==null || !email.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
+        || !Set.of("parent","lawful_guardian").contains(relationship) || isMinor(birthDate(birth))) throw bad("Invalid guardian details.");
+    var evidence=new LinkedHashMap<String,Object>();
+    evidence.put("name",name.trim()); evidence.put("email",email.trim()); evidence.put("relationship",relationship);
+    evidence.put("reference",UUID.randomUUID().toString()); evidence.put("mode","MAILBOX_OTP");
+    evidence.put("verificationMethod","signed_in_account_and_mailbox_otp"); evidence.put("identityVerified",false);
+    evidence.put("authorityDeclared",true); evidence.put("recordedAt",Instant.now().toString());
+    repo.jdbc().update("delete from notice_metadata where notice_id=? and key='guardian_consent_evidence'",notice.get("id"));
+    repo.jdbc().update("insert into notice_metadata(notice_id,key,value,updated_at) values (?,'guardian_consent_evidence',?,current_timestamp)",notice.get("id"),repo.json(evidence));
+    audit.enqueue(id,"GUARDIAN_MAILBOX_VERIFIED",List.of());
+    return Map.of("reference",evidence.get("reference"));
   }
   private Map<String,Object> guardianEvidence(Map<String,Object> notice) {
     var rows=repo.rows("select value::jsonb as evidence from notice_metadata where notice_id=? and key='guardian_consent_evidence' order by id desc limit 1",notice.get("id"));

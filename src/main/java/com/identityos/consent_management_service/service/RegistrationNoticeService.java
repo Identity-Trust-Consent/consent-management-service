@@ -17,9 +17,30 @@ import org.springframework.transaction.annotation.Transactional;
 public class RegistrationNoticeService {
   private final ElementRepository repo;
   private final NoticeAuditService audit;
+  private final GuardianEmailOtpService guardianEmailOtp;
   @Value("${consent.guardian.demo-enabled:false}") private boolean guardianDemoEnabled;
+  @Value("${identity-os.guardian.service-secret:${GUARDIAN_CONSENT_SERVICE_SECRET:}}") private String guardianServiceSecret;
   private final SecureRandom random = new SecureRandom();
-  public RegistrationNoticeService(ElementRepository repo,NoticeAuditService audit) { this.repo=repo;this.audit=audit; }
+  public RegistrationNoticeService(ElementRepository repo,NoticeAuditService audit,GuardianEmailOtpService guardianEmailOtp) { this.repo=repo;this.audit=audit;this.guardianEmailOtp=guardianEmailOtp; }
+
+  @Transactional(readOnly=true)
+  public List<Map<String,Object>> history(String secret,String clientId,String principal,String guardianEmail) {
+    if(guardianServiceSecret==null || guardianServiceSecret.length()<32 || secret==null
+        || !MessageDigest.isEqual(guardianServiceSecret.getBytes(StandardCharsets.UTF_8),secret.getBytes(StandardCharsets.UTF_8)))
+      throw new ApiException(HttpStatus.FORBIDDEN,"Invalid consent history service credentials.");
+    String filter=guardianEmail==null ? " and n.for_minor=false" : """
+         and n.for_minor=true and exists(select 1 from notice_metadata g
+           where g.notice_id=n.id and g.key='guardian_consent_evidence'
+             and lower(g.value::jsonb->>'email')=lower(?))
+        """;
+    Object[] args=guardianEmail==null ? new Object[]{principal,clientId} : new Object[]{principal,clientId,guardianEmail};
+    var notices=repo.rows("""
+        select n.* from notices n where n.data_principal_id=?
+          and n.status='completed'
+          and exists(select 1 from notice_metadata m where m.notice_id=n.id and m.key='client_id' and m.value=?)
+        """+filter+" order by n.inserted_at desc,n.id desc",args);
+    return notices.stream().map(this::present).toList();
+  }
 
   public Map<String,Object> create(String clientId,String principal,String code) {
     return create(clientId,principal,code,null);
@@ -75,7 +96,7 @@ public class RegistrationNoticeService {
     if("accepted".equals(decision) && ids.isEmpty()) throw bad("Select at least one processing activity before accepting.");
     var guardian=guardianEvidence(notice);
     if("accepted".equals(decision) && Boolean.TRUE.equals(notice.get("forMinor"))) {
-      if(!guardianDemoEnabled) throw bad("Parental verification is unavailable. Do not continue registration for a child.");
+      if(!guardianDemoEnabled && !"ONBOARDING_MAILBOX".equals(guardian.get("mode"))) throw bad("Parental verification is unavailable. Do not continue registration for a child.");
       if(guardian.isEmpty() || !Objects.equals(guardian.get("reference"),guardianReference)) throw bad("Complete the parent or lawful guardian demo validation before accepting.");
     }
     String actor="accepted".equals(decision) && Boolean.TRUE.equals(notice.get("forMinor"))?guardian.get("email").toString():notice.get("dataPrincipalId").toString();
@@ -96,6 +117,29 @@ public class RegistrationNoticeService {
     repo.jdbc().update("update notices set status='completed',consent_status=?,mark_completed_timestamp=current_timestamp,updated_at=current_timestamp where id=?",decision,notice.get("id"));
     audit.enqueue(id,"accepted".equals(decision)?"CONSENT_GRANTED":"CONSENT_DECLINED","accepted".equals(decision)?ids.stream().sorted().toList():List.of());
     return view(id,token);
+  }
+
+  public Map<String,Object> decideWithVerifiedGuardian(String id,String token,String decision,List<Integer> selected,String secret,String name,String email,String birth,String relationship,boolean declaration) {
+    if(guardianServiceSecret==null || guardianServiceSecret.length()<32 || secret==null
+        || !MessageDigest.isEqual(guardianServiceSecret.getBytes(StandardCharsets.UTF_8),secret.getBytes(StandardCharsets.UTF_8)))
+      throw new ApiException(HttpStatus.FORBIDDEN,"Invalid guardian service credentials.");
+    var notice=authorize(id,token,true);
+    if(!"accepted".equals(decision) || !Boolean.TRUE.equals(notice.get("forMinor"))) throw bad("Verified guardian decisions are only available for child consent acceptance.");
+    if(name==null || name.trim().length()<2 || name.length()>255 || email==null || email.length()>255 || !email.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
+        || !Set.of("parent","lawful_guardian").contains(relationship==null?"":relationship) || !declaration)
+      throw bad("Provide the guardian name, valid email, relationship and declaration.");
+    if(isMinor(birthDate(birth))) throw bad("The parent or lawful guardian must be an adult.");
+    if(email.trim().equalsIgnoreCase(notice.get("dataPrincipalId").toString())) throw bad("Use the guardian's own email.");
+    if(!"pending".equals(notice.get("status"))) return decide(id,token,decision,selected,null);
+    var evidence=new LinkedHashMap<String,Object>();
+    String reference=UUID.randomUUID().toString();
+    evidence.put("reference",reference);evidence.put("name",name.trim());evidence.put("email",email.trim());
+    evidence.put("relationship",relationship);evidence.put("mode","ONBOARDING_MAILBOX");
+    evidence.put("emailVerified",true);evidence.put("identityVerified",false);
+    evidence.put("adultDeclared",true);evidence.put("authorityDeclared",true);evidence.put("recordedAt",Instant.now().toString());
+    repo.jdbc().update("delete from notice_metadata where notice_id=? and key='guardian_consent_evidence'",notice.get("id"));
+    repo.jdbc().update("insert into notice_metadata(notice_id,key,value,updated_at) values (?,'guardian_consent_evidence',?,current_timestamp)",notice.get("id"),repo.json(evidence));
+    return decide(id,token,decision,selected,reference);
   }
 
   @SuppressWarnings("unchecked")
@@ -132,28 +176,56 @@ public class RegistrationNoticeService {
       throw bad("Provide the guardian name, valid email, relationship and declaration.");
     String identifier=null;
     boolean otpMethod="phone".equals(method) || "aadhaar".equals(method);
-    if(otpMethod) {
+    if("email".equals(method)) {
+      // Verify only after all guardian details have passed validation below.
+    } else if(otpMethod) {
       if("phone".equals(method) && mobile!=null && mobile.matches("[0-9]{10}")) identifier=mobile;
       else if("aadhaar".equals(method) && aadhaar!=null && aadhaar.matches("[0-9]{12}")) identifier=aadhaar;
       else throw bad("Choose phone verification with 10 digits or Aadhaar verification with 12 digits.");
       if(!"123456".equals(otp)) throw bad("Invalid demo OTP. Enter 123456.");
     } else {
-      if(!Set.of("digilocker","existing_verified_account","authorised_identity_token").contains(method==null?"":method)) throw bad("Choose a supported guardian verification method.");
+      if(!Set.of("digilocker","epramaan","janparichay","meri_pehchaan","existing_verified_account","authorised_identity_token").contains(method==null?"":method)) throw bad("Choose a supported guardian verification method.");
       if(!"123456".equals(demoCode)) throw bad("Run the selected demo verification before continuing. No real provider is connected.");
     }
-    if(isMinor(birthDate(birth))) throw bad("The parent or lawful guardian must be at least 18 years old.");
+    if(isMinor(birthDate(birth))) throw bad("The parent or lawful guardian must be an adult (18 years or older) to give consent for a child.");
     if(email.trim().equalsIgnoreCase(notice.get("dataPrincipalId").toString())) throw bad("Use the guardian's own email, different from the child's identifier.");
+    if("email".equals(method)) {
+      var verified=repo.rows("select value from notice_metadata where notice_id=? and key='guardian_verified_email'",notice.get("id"));
+      if(verified.isEmpty() || !email.trim().equalsIgnoreCase(String.valueOf(verified.get(0).get("value"))))
+        guardianEmailOtp.verify(id,email.trim().toLowerCase(Locale.ROOT),otp);
+    }
     var evidence=new LinkedHashMap<String,Object>();
     evidence.put("name",name.trim());evidence.put("email",email.trim());evidence.put("relationship",relationship);
     evidence.put("verificationMethod",method);evidence.put("demoOtpVerified",otpMethod);evidence.put("demoVerificationPassed",true);
+    if("email".equals(method)) { evidence.put("emailVerified",true); evidence.put("emailVerifiedAt",Instant.now().toString()); }
     if(identifier!=null) evidence.put("maskedIdentifier","*".repeat(identifier.length()-4)+identifier.substring(identifier.length()-4));
-    else evidence.put("demoProviderReference","DEMO-"+method+"-"+UUID.randomUUID());
+    else if(!"email".equals(method)) evidence.put("demoProviderReference","DEMO-"+method+"-"+UUID.randomUUID());
     evidence.put("reference",UUID.randomUUID().toString());evidence.put("mode","DEMO_ONLY");evidence.put("identityVerified",false);
     evidence.put("adultDeclared",true);evidence.put("authorityDeclared",true);evidence.put("recordedAt",Instant.now().toString());
     repo.jdbc().update("delete from notice_metadata where notice_id=? and key='guardian_consent_evidence'",notice.get("id"));
     repo.jdbc().update("insert into notice_metadata(notice_id,key,value,updated_at) values (?,'guardian_consent_evidence',?,current_timestamp)",notice.get("id"),repo.json(evidence));
     audit.enqueue(id,"GUARDIAN_DEMO_VALIDATED",List.of());
     return Map.of("reference",evidence.get("reference"),"mode","DEMO_ONLY","identityVerified",false);
+  }
+  public Map<String,Object> sendGuardianEmailOtp(String id,String token,String email) {
+    var notice=authorize(id,token,true);
+    if(!guardianDemoEnabled || !Boolean.TRUE.equals(notice.get("forMinor")) || !"pending".equals(notice.get("status")))
+      throw bad("Email verification is only available for a pending child notice with guardian verification enabled.");
+    if(email==null || email.length()>255 || !email.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")) throw bad("Enter the parent's valid email address.");
+    if(email.trim().equalsIgnoreCase(notice.get("dataPrincipalId").toString())) throw bad("Use the guardian's own email, different from the child's identifier.");
+    guardianEmailOtp.send(id,email.trim().toLowerCase(Locale.ROOT));
+    repo.jdbc().update("delete from notice_metadata where notice_id=? and key='guardian_verified_email'",notice.get("id"));
+    return Map.of("message","OTP sent to the parent's email. Enter it within 5 minutes.");
+  }
+  public Map<String,Object> verifyGuardianEmailOtp(String id,String token,String email,String otp) {
+    var notice=authorize(id,token,true);
+    if(!guardianDemoEnabled || !Boolean.TRUE.equals(notice.get("forMinor")) || !"pending".equals(notice.get("status")))
+      throw bad("Email verification is only available for a pending child notice.");
+    String normalized=email.trim().toLowerCase(Locale.ROOT);
+    guardianEmailOtp.verify(id,normalized,otp);
+    repo.jdbc().update("delete from notice_metadata where notice_id=? and key='guardian_verified_email'",notice.get("id"));
+    repo.jdbc().update("insert into notice_metadata(notice_id,key,value,updated_at) values (?,'guardian_verified_email',?,current_timestamp)",notice.get("id"),normalized);
+    return Map.of("emailVerified",true,"message","Email verified successfully.");
   }
   private Map<String,Object> guardianEvidence(Map<String,Object> notice) {
     var rows=repo.rows("select value::jsonb as evidence from notice_metadata where notice_id=? and key='guardian_consent_evidence' order by id desc limit 1",notice.get("id"));

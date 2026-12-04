@@ -58,6 +58,26 @@ class ConsentRecordsApiTests {
     jdbc.update("insert into consents(public_id,request_id,request_type,reference_id,data_principal_id,business_process_id,consent_purpose_id,processing_purpose_id,business_process_rule_id,business_unit_id,user_attribute_names,language) values (?,'request-not-a-notice-id','notice_submission',?,?,?,?,?,?,?,array['email'],'en')",id,reference,user,bp,purposePublic,processingPublic,rulePublic,unitPublic);
     return id;
   }
+  @Test void givenConsentOnlyReturnsCurrentUsersApplicationRecords() throws Exception {
+    String principal="user@example.com";
+    for(String app:List.of("app_abc","app_other")) {
+      String noticeId=notice(app,principal,"active","accepted","2026-10-01T00:00:00Z");
+      jdbc.update("insert into notice_metadata(notice_id,key,value) select id,'client_id',? from notices where public_id=?",app,noticeId);
+      consent(app,principal,processPublic);
+    }
+    String otherNotice=notice("other-user","other@example.com","active","accepted","2026-10-01T00:00:00Z");
+    jdbc.update("insert into notice_metadata(notice_id,key,value) select id,'client_id','app_abc' from notices where public_id=?",otherNotice);
+    consent("other-user","other@example.com",processPublic);
+    mvc.perform(get(ROOT+"/given").param("client_id","app_abc").with(jwt().jwt(token -> token
+        .subject("signed-subject").claim("preferred_username","app_abc_user")
+        .claim("email",principal).claim("email_verified",true))))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.consents.length()").value(1))
+      .andExpect(jsonPath("$.consents[0].consentPurpose.name").value("Account Purpose"))
+      .andExpect(jsonPath("$.consents[0].userAttributeNames[0]").value("email"));
+    mvc.perform(get(ROOT+"/given").param("client_id","app_other").with(jwt().jwt(token -> token
+        .claim("preferred_username","app_abc_user")))).andExpect(status().isForbidden());
+    mvc.perform(get(ROOT+"/given").param("client_id","app_abc")).andExpect(status().isUnauthorized());
+  }
   ResultActions read(String path,String... params) throws Exception {
     var request=get(ROOT+path).with(jwt().authorities(new SimpleGrantedAuthority("ROLE_privy_auditor")));
     for(int i=0;i<params.length;i+=2) request.param(params[i],params[i+1]);

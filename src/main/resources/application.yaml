@@ -1,4 +1,15 @@
 spring:
+  mail:
+    host: ${MAIL_HOST:${SMTP_HOST:localhost}}
+    port: ${MAIL_PORT:${SMTP_PORT:1025}}
+    username: ${MAIL_USERNAME:${SMTP_USERNAME:}}
+    password: ${MAIL_PASSWORD:${SMTP_PASSWORD:}}
+    properties:
+      mail.smtp.auth: ${MAIL_SMTP_AUTH:${SMTP_AUTH:false}}
+      mail.smtp.starttls.enable: ${MAIL_SMTP_STARTTLS:${SMTP_STARTTLS:false}}
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 5000
+      mail.smtp.writetimeout: 5000
   application:
     name: consent-management-service
   jackson:
@@ -32,6 +43,8 @@ management:
       exposure:
         include: health,info
 consent:
+  mail:
+    from: ${CONSENT_MAIL_FROM:${ORG_REGISTRATION_MAIL_FROM:no-reply@identity-os.local}}
   guardian:
     demo-enabled: ${CONSENT_GUARDIAN_DEMO_ENABLED:false}
   audit:

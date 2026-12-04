@@ -303,3 +303,20 @@ events are also queued for the central audit screen. Legacy records without a ma
 notice still retain their lifecycle trail.
 
 Child / guardian demo flow and configuration: [CONSENT_CHILD_GUARDIAN_DEMO.md](../docs/CONSENT_CHILD_GUARDIAN_DEMO.md).
+# Guardian email OTP with Mailpit
+
+Start Mailpit with SMTP on `localhost:1025` and open its inbox at `http://localhost:8025`.
+The consent service uses the same mail settings as registration: `MAIL_HOST`,
+`MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_SMTP_AUTH`, and `MAIL_SMTP_STARTTLS`.
+It also uses `ORG_REGISTRATION_MAIL_FROM` (or `CONSENT_MAIL_FROM` for a separate sender).
+The previous `SMTP_*` settings remain supported as fallbacks. In Docker use
+`MAIL_HOST=mailpit` and `MAIL_PORT=1025`; for the integration compose stack running
+services on the host, use `MAIL_HOST=localhost`, `MAIL_PORT=51025`, and inbox
+`http://localhost:58025` unless the compose ports were overridden.
+Enable the existing guardian demo profile for local child-consent testing.
+In the child notice, enter the parent details, choose **Email OTP**, send the code,
+read the email in Mailpit, and enter the six-digit OTP to verify before accepting.
+Email verification does not verify parental identity, age or authority.
+Codes expire after five minutes, allow five attempts, and can be resent after 60 seconds.
+Outstanding codes are held in memory for a single service instance and expire on restart.
+

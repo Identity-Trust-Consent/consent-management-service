@@ -23,8 +23,12 @@ public class SecurityConfig {
         .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .authorizeHttpRequests(auth -> auth
             .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+            .requestMatchers(HttpMethod.GET, "/api/v1/consent/given").authenticated()
+            // History endpoints authenticate the trusted onboarding service with its shared secret.
+            .requestMatchers(HttpMethod.POST, "/api/v1/consent/registration-notices/self-history", "/api/v1/consent/registration-notices/guardian-history").permitAll()
+            .requestMatchers(HttpMethod.POST, "/api/v1/consent/registration-notices/*/guardian-email-otp/verify").permitAll()
             .requestMatchers("/api/v1/consent/integration/**").hasAuthority("SCOPE_identityos:consent")
-            .requestMatchers(HttpMethod.POST, "/api/v1/consent/registration-notices", "/api/v1/consent/registration-notices/*/decision", "/api/v1/consent/registration-notices/*/guardian-verification").permitAll()
+            .requestMatchers(HttpMethod.POST, "/api/v1/consent/registration-notices", "/api/v1/consent/registration-notices/*/decision", "/api/v1/consent/registration-notices/*/guardian-verification", "/api/v1/consent/registration-notices/*/guardian-email-otp").permitAll()
             .requestMatchers(HttpMethod.GET, "/api/v1/consent/registration-notices/*").permitAll()
             .requestMatchers(HttpMethod.GET, "/api/v1/consent/admin-consents")
                 .hasAnyRole("privy_cgp_admin", "privy_cgp_user", "privy_auditor", "privy_data_protection_officer")

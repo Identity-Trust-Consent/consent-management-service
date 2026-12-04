@@ -176,7 +176,7 @@ class RegistrationNoticeApiTests {
     data.put("aadhaar","123");validateParent(notice,data).andExpect(status().isUnprocessableEntity());
   }
   @Test void providerDemosRequireDemoCheckAndNeverClaimRealIdentityVerification() throws Exception {
-    for(String method:List.of("digilocker","existing_verified_account","authorised_identity_token")) {
+    for(String method:List.of("digilocker","epramaan","janparichay","meri_pehchaan","existing_verified_account","authorised_identity_token")) {
       var notice=issueBirth(birthYearsAgo(10));var data=guardian(birthYearsAgo(40));
       data.put("verificationMethod",method);data.remove("mobile");data.remove("otp");
       validateParent(notice,data).andExpect(status().isUnprocessableEntity());
